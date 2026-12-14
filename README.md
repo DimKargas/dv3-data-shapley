@@ -22,7 +22,7 @@ uv venv --python 3.11 .venv-odv && VIRTUAL_ENV=.venv-odv uv pip install -r requi
 .venv-odv/bin/python export_datasets.py electricity 2dplanes cifar10-embeddings
 ```
 
-Writes `data/<name>.npz`. CIFAR10 embeddings are ResNet50 features (computed once, CPU/MPS);
+Writes `data/<name>.npz`. CIFAR10 embeddings are ResNet50 features (computed once by OpenDataVal; it uses Apple MPS if available);
 the task is made binary (vehicle vs. animal) and reduced to 64 dimensions with PCA.
 Fixed splits (test 2,000 / validation 500 / rest = training pool) are cached in
 `data/splits_<name>.npz` on first use.

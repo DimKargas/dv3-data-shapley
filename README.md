@@ -4,6 +4,9 @@ Exact Data Shapley on 12 training points (all 4,096 subsets) compared with TMC-S
 a stratified estimator and a chunk-based (Owen) estimator, with logistic regression as the
 utility model. Then the same estimators on 500 and 2,000 points with real retraining.
 
+Team 14: Δημήτριος Καργάς (03122637), Νεκτάριος Ηλιόπουλος (03122640).
+Report: [`report/main.pdf`](report/main.pdf) (IEEE conference template).
+
 ## Setup
 
 Two Python 3.11 environments (OpenDataVal pins older library versions than pyDVL):

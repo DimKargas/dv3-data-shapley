@@ -1,0 +1,632 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{fontspec}
+\setmainfont{Times New Roman}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{../figures/}}
+\makeatletter\newcommand{\inputrows}[1]{\@@input #1 }\makeatother
+
+% ---- team / repository ----------------------------------------------------
+\newcommand{\teamid}{14}
+\newcommand{\repourl}{\url{https://github.com/DimKargas/-}}
+% ---------------------------------------------------------------------------
+
+\begin{document}
+
+\title{Exact versus Approximate Data Shapley:\\ Convergence, Quality and Computational Cost (DV3)}
+
+\author{
+\IEEEauthorblockN{Δημήτριος Καργάς (ΑΜ 03122637), Νεκτάριος Ηλιόπουλος (ΑΜ 03122640)}
+\IEEEauthorblockA{Ομάδα \teamid\ --- Σχολή Ηλεκτρολόγων Μηχανικών και Μηχανικών Υπολογιστών, ΕΜΠ\\
+Code: \repourl}
+}
+
+\maketitle
+
+\begin{abstract}
+Data Shapley assigns every training point a value equal to its average marginal contribution to a
+model's performance, but computing it exactly requires training a model on all $2^n$ subsets of
+the data. We study how much valuation quality approximate estimators buy for how much computation.
+On training sets of $n=12$ points we compute the exact Shapley value by full enumeration of the
+4{,}096 subsets and use it as ground truth for three families of estimators: permutation sampling
+with and without truncation (TMC-Shapley), stratified sampling over coalition sizes, and two
+chunk-based estimators of our own (chunk-local and a two-level Owen value). Because the exact
+computation stores the utility of every subset, any estimator can then be replayed thousands of
+times at no extra training cost, which gives precise convergence curves. We then run the sampling
+estimators with real retraining on 500 and 2{,}000 points of three datasets (Electricity,
+2dplanes, CIFAR10 embeddings) with injected label noise of 5, 10 and 20\%, under an equal budget of
+$200n$ model retrainings, and measure noisy-label detection, point removal, stability across seeds,
+wall-clock time and memory. Three findings stand out. (i) At $n=12$ an estimator needs about as
+many retrainings as the exact computation to get within 10\% of the exact values, but only
+$\sim$200--400 to rank the points almost as well (Spearman $\ge 0.9$) and to detect noisy labels as
+well as the exact values; our chunk-based Owen estimator is the cheapest way to get there.
+(ii) Truncation biases TMC: with a 5\% tolerance the error stops decreasing at 40--50\%. (iii) For
+$n\ge 500$ the same truncation is what makes TMC the best method per unit of computation, because
+truncated permutations skip the largest and most expensive subsets, so TMC processes 3--10 times
+more permutations within the same budget. Even so, after 400{,}000 retrainings on 2{,}000 points the
+rankings of different seeds agree only moderately, even for TMC (Spearman 0.53--0.86).
+\end{abstract}
+
+\begin{IEEEkeywords}
+Data valuation, Shapley value, TMC-Shapley, stratified sampling, Owen value, label noise.
+\end{IEEEkeywords}
+
+% =====================================================================
+\section{Introduction and aim}
+% =====================================================================
+The quality of the training data bounds the quality of any model trained on it. \emph{Data
+valuation} methods give each training point a score that reflects how much it contributes to a
+model's performance. Low scores point to mislabeled, noisy or redundant points, high scores to the
+points that matter most. The best-known approach, Data Shapley~\cite{ghorbani2019data}, transfers
+the Shapley value of cooperative game theory~\cite{shapley1953value} to data: the training points
+are the players and the validation performance of a model trained on a subset is the payoff of that
+coalition. The Shapley value is the unique value that satisfies a set of fairness axioms
+(efficiency, symmetry, null player, linearity), which makes it attractive as a principled answer to
+``how much is this point worth''. The price is computational: the exact value averages marginal
+contributions over all $2^{n}$ subsets, i.e. $2^n$ model retrainings.
+
+Practical methods therefore approximate it, by Monte Carlo sampling of permutations
+(TMC-Shapley~\cite{ghorbani2019data,castro2009polynomial}), by stratifying the sampling over
+coalition sizes~\cite{maleki2013bounding}, by exploiting a specific model (KNN-Shapley has a closed
+form~\cite{jia2019knn}), by re-weighting the subsets (Beta Shapley~\cite{kwon2022beta}, Data
+Banzhaf~\cite{wang2023banzhaf}) or by avoiding retraining (Data-OOB~\cite{kwon2023oob}). Benchmarks
+such as OpenDataVal~\cite{jiang2023opendataval} compare these methods on downstream tasks, but on
+realistic data sizes the exact value is unknown, so one cannot say how far an estimator is from
+the quantity it tries to approximate.
+
+\textbf{Aim.} This project (combination DV3 of the course assignment) answers the central question
+\emph{how much valuation quality do we get for how much computation} from the angle of
+convergence. We (a) compute exact Data Shapley values on training sets of 12 points, where all
+$2^{12}=4{,}096$ subsets can be enumerated; (b) compare against them TMC-Shapley, a stratified
+estimator and a chunk-based estimator of our own; (c) measure how the error, the ranking quality and
+the noisy-label detection converge as the number of retrainings grows; and (d) run the same
+estimators with real retraining on 500 and 2{,}000 points, where we measure detection of injected
+label noise, point removal, wall-clock time, number of utility evaluations, peak memory and the
+stability of the values across random seeds.
+
+\textbf{Contributions.} (1) An exact-enumeration ground truth for 60 small valuation problems, stored
+as full utility tables, which lets any estimator be replayed thousands of times without retraining.
+(2) A chunk-based estimator built on the Owen value~\cite{owen1977values}, in an exact form for
+small $n$ and an unbiased Monte Carlo form for large $n$. (3) An equal-budget comparison with real
+retraining on 216 runs, which shows that the effect of truncation flips sign between small and
+large $n$, and explains why by measuring where permutations are truncated.
+
+% =====================================================================
+\section{Background}
+% =====================================================================
+\subsection{Data Shapley}
+Let $N=\{1,\dots,n\}$ index the training points and let $U(S)$ be the utility of a subset
+$S\subseteq N$: here, the accuracy on a fixed validation set of a logistic regression trained on
+$S$. The Data Shapley value of point $i$ is
+\begin{equation}
+\phi_i=\sum_{S\subseteq N\setminus\{i\}}\frac{|S|!\,(n-|S|-1)!}{n!}\,\bigl[U(S\cup\{i\})-U(S)\bigr].
+\label{eq:shapley}
+\end{equation}
+Equivalently, $\phi_i$ is the expected marginal contribution of $i$ when the points are added in a
+uniformly random order, and also
+\begin{equation}
+\phi_i=\frac{1}{n}\sum_{k=0}^{n-1}\;\mathbb{E}_{S\subseteq N\setminus\{i\},\,|S|=k}\bigl[U(S\cup\{i\})-U(S)\bigr],
+\label{eq:strata}
+\end{equation}
+the average over coalition sizes $k$ of the mean marginal contribution at that size. The values
+are \emph{efficient}: $\sum_i\phi_i=U(N)-U(\emptyset)$.
+
+\subsection{Approximations}
+\textbf{Permutation sampling and TMC-Shapley.} Sampling random permutations and averaging the
+marginal contributions along each one gives an unbiased estimate of $\phi$~\cite{castro2009polynomial}.
+Each permutation costs $n-1$ retrainings (prefixes of size $1,\dots,n-1$; $U(N)$ and $U(\emptyset)$
+are computed once). TMC-Shapley~\cite{ghorbani2019data} adds \emph{truncation}: once the
+performance of the current prefix is within a tolerance of $U(N)$, the remaining marginal
+contributions are set to zero and the permutation is abandoned. This saves retrainings, and
+especially the expensive ones on large prefixes, at the price of a bias.
+
+\textbf{Stratified sampling.} Following~\eqref{eq:strata}, one can estimate each stratum (point $i$,
+size $k$) separately by sampling subsets of exactly that size~\cite{maleki2013bounding}. This removes
+the variance due to the random size of the coalition. pyDVL~\cite{pydvl} implements this family
+through its \texttt{StratifiedSampler} with configurable samples per size.
+
+\textbf{Chunks and the Owen value.} Grouping the points into chunks and valuing the chunks
+reduces the number of players. Given a partition of $N$ into chunks $C_1,\dots,C_K$, the
+Owen value~\cite{owen1977values} first plays a Shapley game among the chunks and then, inside each
+chunk, a Shapley game among its members in the presence of every coalition of other chunks:
+\begin{equation}
+\psi_i=\!\!\sum_{T\subseteq [K]\setminus\{j\}}\!\! w_K(|T|)\!\!\sum_{S\subseteq C_j\setminus\{i\}}\!\! w_{c_j}(|S|)
+\,\Delta_i(Q_T\cup S),
+\label{eq:owen}
+\end{equation}
+where $i\in C_j$, $c_j=|C_j|$, $Q_T=\bigcup_{k\in T}C_k$, $w_m(s)=s!\,(m-s-1)!/m!$ are the Shapley weights for $m$ players and $\Delta_i(A)=U(A\cup\{i\})-U(A)$. The Owen value is efficient and equals
+the Shapley value when there is one chunk or when every chunk is a single point, but in general it
+differs from it (it averages only over orders in which each chunk's members stay together).
+
+\textbf{Other methods.} KNN-Shapley, Beta Shapley, Data Banzhaf and Data-OOB belong to the other
+project combinations (DV1, DV2) and are not studied here.
+
+% =====================================================================
+\section{Methods}
+% =====================================================================
+\subsection{Utility}
+The utility model is logistic regression (scikit-learn~\cite{pedregosa2011sklearn}, L-BFGS,
+$C=1$, at most 200 iterations), as required by the assignment. $U(S)$ is its accuracy on a fixed
+validation set of 500 points. For subsets on which logistic regression cannot be trained, we define
+the model to predict a constant: the single class present in $S$, or the majority class of the
+validation set when $S=\emptyset$. This keeps $U$ defined and in $[0,1]$ for all $2^n$ subsets,
+which matters at $n=12$ where many small subsets contain one class only. Our model class follows the
+scikit-learn estimator interface, so the same object is used in our code and in pyDVL.
+
+\subsection{Exact Shapley by enumeration (own implementation)}
+For $n=12$ we represent each subset by a 12-bit mask, train once per mask (4{,}096 retrainings) and
+store $U$ in a table. Equation~\eqref{eq:shapley} is then evaluated with vectorised array operations.
+The implementation passes two tests with known answers: on an additive game $U(S)=\sum_{i\in S}w_i$
+it returns $\phi=w$ exactly, and on random games it satisfies efficiency. On a real problem it
+agrees with pyDVL's exact Shapley (\texttt{ShapleyValuation} with \texttt{DeterministicUniformSampler})
+to $4\cdot10^{-16}$ and is about four times faster (22\,s versus 82\,s), because it trains each subset
+exactly once.
+
+\subsection{Estimators}
+All estimators are our own implementations of the published algorithms. They call the utility
+through a counter, so the cost of every estimate is the exact number of utility evaluations
+(retrainings).
+
+\textbf{Permutation MC and TMC.} Random permutations; within a permutation the prefix utilities are
+computed in order and the marginal contribution of each point is accumulated. A permutation is
+truncated when $|U(N)-U(\text{prefix})|<\tau\,U(N)$; we use $\tau=0$ (plain permutation Monte
+Carlo, unbiased), $\tau=1\%$ and $\tau=5\%$.
+
+\textbf{Stratified.} For $n=12$, one ``round'' draws one subset for every pair (point $i$, size
+$k$), $12\times 12$ samples of two retrainings each (288 evaluations), and the estimate
+follows~\eqref{eq:strata}. For $n\ge500$ there are too many sizes, so we group sizes
+$0,\dots,n-1$ into 10 contiguous bins; for bin $b$ the size is drawn uniformly within the bin and the
+stratum mean is weighted by $|b|/n$. This keeps the estimator unbiased (each size still receives
+weight $1/n$ in expectation), which our tests confirm on games with known values.
+
+\textbf{Chunk-local (own).} The points are split into random chunks of size $c$ and each chunk is
+valued as a stand-alone training set by exact enumeration within the chunk. The cost is
+$(n/c)\,2^{c}$, linear in $n$, but the context of the rest of the data is ignored. We use it only at
+$n=12$, as a lower bound on what chunking can offer.
+
+\textbf{Chunk-Owen (own).} At $n=12$ we evaluate~\eqref{eq:owen} exactly for random chunks of size
+$c\in\{2,3,4,6\}$, caching every subset that appears; the cost is the number of distinct subsets,
+176--448 evaluations depending on $c$. For $n\ge500$ we use an unbiased Monte Carlo version: for a
+chunk $C_j$ we draw a coalition $T$ of other chunks from the distribution implied by the outer
+weights of~\eqref{eq:owen} (size uniform in $0,\dots,K-1$, then a uniform subset of that size), and
+compute the exact inner Shapley values of the $c$ members given the background $Q_T$, which costs
+$2^c$ retrainings. Averaging over draws estimates $\psi$. We use $c=4$. Tests show that it converges
+to the exact Owen value and that on additive games one draw per chunk is exact.
+
+\subsection{Quality measures}
+\textbf{Distance to the exact values} ($n=12$ only): relative error
+$\|\hat\phi-\phi\|_2/\|\phi\|_2$ and Spearman rank correlation between $\hat\phi$ and $\phi$.
+
+\textbf{Noisy-label detection.} If $k$ labels were flipped, we mark the $k$ lowest-valued points
+and compute precision, recall and F1 against the truly flipped points. Because the number of marked
+points equals the number of corrupted ones, precision, recall and F1 coincide; we report F1 and
+note that a random ranking achieves $k/n$ in expectation.
+
+\textbf{Point removal.} We remove 0--50\% of the training points in steps of 5\%, in decreasing
+(``high first'') and in increasing (``low first'') order of value, retrain on the remaining points
+and report accuracy on a held-out test set of 2{,}000 points. Good values make accuracy drop fast
+when high-value points go first, and keep it high (or raise it) when low-value points go first. A
+random removal order is the baseline.
+
+\textbf{Stability.} For every setting we run each method with three seeds and report the mean
+pairwise Spearman correlation between the three value vectors.
+
+\textbf{Cost.} Wall-clock time of the valuation, number of utility evaluations, and peak memory.
+Memory is the peak resident set size of the process minus the resident set size after the data
+were loaded, i.e. the memory the valuation itself added.
+
+% =====================================================================
+\section{Experimental setup}
+% =====================================================================
+\subsection{Data}
+We use three binary classification datasets through OpenDataVal~\cite{jiang2023opendataval}:
+\textbf{Electricity} (38{,}474 points, 6 features, from OpenML~\cite{vanschoren2014openml}),
+\textbf{2dplanes} (40{,}768 points, 10 features, OpenML) and \textbf{CIFAR10
+embeddings}~\cite{krizhevsky2009cifar}: the 50{,}000 training images passed once through an
+ImageNet-pretrained ResNet50~\cite{he2016resnet} (2{,}048-dimensional penultimate-layer features,
+computed by OpenDataVal). We turn CIFAR10 into a binary task, \emph{vehicle} (airplane,
+automobile, ship, truck) versus \emph{animal}, because a 10-class logistic regression trained on
+12 points is close to chance, and we reduce the embeddings to 64 dimensions with PCA fitted on the
+training pool. PCA cuts one retraining on 2{,}000 points from 20\,ms to 2.5\,ms at the same accuracy
+(0.946 versus 0.944) and was applied to all CIFAR experiments, including $n=12$. All features are
+standardised with the mean and standard deviation of the training pool.
+
+\subsection{Splits and label noise}
+For each dataset one fixed random split (seed 0) gives a test set of 2{,}000 points, a validation set
+of 500 points (used only inside $U$) and a training pool (the rest). Training sets are drawn from
+the pool. Label noise is injected by flipping the labels of a random set of $\mathrm{round}(\rho n)$
+training points, $\rho\in\{5\%,10\%,20\%\}$. The corrupted points depend only on the dataset, $n$ and
+$\rho$, so every method and seed sees exactly the same corrupted data.
+
+\subsection{Protocol at $n=12$}
+We draw 10 different balanced training sets of 12 points per dataset (six per class) and
+corrupt 1 or 2 labels. With 12 points, 5\% and 10\% noise both mean one flipped label and 20\%
+means two, so we run two noise levels (10\% and 20\%). For each of the $3\times2\times10=60$
+problems we compute the exact values and the full utility table. Every estimator is then run 10
+times per problem (different seeds) against the stored table, and at budgets of
+$24,48,\dots,8{,}192$ evaluations we record the three quality measures. This \emph{replay} design
+is exact: an estimator that queries the table sees the same utilities it would compute by
+retraining, so it measures convergence per retraining without retraining. Wall-clock cost at $n=12$
+follows from the measured time per retraining (Section~\ref{sec:cost}).
+
+\subsection{Protocol at $n=500$ and $n=2{,}000$}
+For each dataset, size, noise rate, method and seed (3 seeds) we run the estimator with real
+retraining: $3\times2\times3\times4\times3=216$ runs. All methods get the same budget of $200n$
+utility evaluations (100{,}000 at $n=500$, 400{,}000 at $n=2{,}000$), which is what plain permutation
+MC spends on 200 permutations, the setting quoted in the assignment. Every run stores about 40
+checkpoints (evaluations, elapsed time, current values), from which we obtain convergence of F1 and
+of seed stability in evaluations and in seconds. Each run is a separate single-threaded process, so
+time and memory are measured per run.
+
+\subsection{Steps to reproduce}
+The code repository (\repourl) contains a README with the exact commands. In short: (1) create
+the two Python environments (one for pyDVL and the experiments, one for OpenDataVal, which pins
+older library versions); (2) export the datasets once with \texttt{export\_datasets.py};
+(3) run the tests (\texttt{test\_estimators.py}); (4) build the exact tables
+(\texttt{build\_tables\_n12.py}), replay the estimators (\texttt{convergence\_n12.py}) and plot
+(\texttt{plot\_n12.py}); (5) run the large grid (\texttt{run\_grid.py}, resumable), analyse it
+(\texttt{analyze\_large.py}, \texttt{tmc\_truncation\_stats.py}) and plot (\texttt{plot\_large.py});
+(6) \texttt{make\_tables.py} writes every table of this report from the result files.
+
+% =====================================================================
+\section{Infrastructure and software}
+% =====================================================================
+All experiments ran on a standard computer with a 10-core ARM CPU and 16\,GB of RAM, without a GPU;
+the School's compute resources were available but not needed. The ResNet50 embeddings were computed
+once by OpenDataVal; all valuation runs use only the CPU. Each valuation run is single-threaded
+(BLAS threads fixed to one); the large grid ran six runs in parallel.
+
+Software: Python 3.11; pyDVL 0.10~\cite{pydvl} (exact and TMC Shapley used to validate our
+implementations); OpenDataVal 1.3~\cite{jiang2023opendataval} (dataset download and embeddings,
+in a separate environment with transformers 4.36 and scikit-learn $<$1.4); scikit-learn 1.9
+(logistic regression, PCA); NumPy 1.26, SciPy 1.17, pandas 3.0, joblib 1.6 and matplotlib 3.11.
+The report was typeset with the IEEE conference template.
+
+Measured cost per retraining: 4--8\,ms at $n=12$ (measured while five problems were computed in
+parallel), and 1.0--2.0\,ms (Electricity, 2dplanes) and 3.7--4.1\,ms (CIFAR10) at $n=500$--2{,}000
+(Table~\ref{tab:cost}). The exact computation of one 12-point problem therefore takes 16--32\,s.
+
+% =====================================================================
+\section{Results}
+% =====================================================================
+\subsection{Convergence to the exact values ($n=12$)}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_n12_convergence.pdf}
+\caption{Convergence to the exact Shapley values at $n=12$ (60 problems $\times$ 10 replicates;
+lines: mean, bands: 95\% CI). Rows: relative L2 error (log scale), Spearman correlation with the
+exact values, noisy-label F1. Lines are sampling estimators at increasing budgets, points are the
+chunk estimators for chunk sizes $c=2,3,4,6$, the star is the exact computation, whose cost (4{,}096
+retrainings) is marked by the dashed line.}
+\label{fig:n12}
+\end{figure*}
+
+\begin{table*}[t]
+\centering
+\caption{Quality versus cost at $n=12$ (mean over 10 problems $\times$ 2 noise levels $\times$ 10
+replicates). Evaluations = retrainings actually used. Random-ranking F1 is 0.08 (one flipped label)
+and 0.17 (two).}
+\label{tab:n12}
+\begin{tabular}{lr ccc ccc ccc}
+\toprule
+ & & \multicolumn{3}{c}{Electricity} & \multicolumn{3}{c}{2dplanes} & \multicolumn{3}{c}{CIFAR10} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}\cmidrule(lr){9-11}
+Method & Evals & rel.\,L2 & $\rho_S$ & F1 & rel.\,L2 & $\rho_S$ & F1 & rel.\,L2 & $\rho_S$ & F1 \\
+\midrule
+\inputrows{tables/n12.tex}
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Fig.~\ref{fig:n12} and Table~\ref{tab:n12} summarise the 60 small problems.
+
+\textbf{Exact is cheap at this size.} To get within 10\% of the exact values (relative L2 error
+$\le 0.1$), permutation MC needs about 3{,}000--4{,}000 retrainings and stratified sampling about
+4{,}000--6{,}000, while the exact computation needs 4{,}096. At $n=12$ approximating the values
+\emph{accurately} does not pay off; the exact computation costs 16--32\,s.
+
+\textbf{Rankings converge much faster than values.} The Spearman correlation with the exact values
+passes 0.9 after only $\sim$380 evaluations for permutation MC and TMC (1\%), and after 768 for
+stratified sampling (Table~\ref{tab:n12}, Fig.~\ref{fig:n12}, middle row). Noisy-label F1 reaches the
+level of the exact values even earlier: on 2dplanes and CIFAR10 the curves are flat from a few
+hundred evaluations onward. Detection needs only the bottom of the ranking to be right, and the
+corrupted points are usually far below the rest.
+
+\textbf{Truncation biases TMC.} With $\tau=5\%$ the relative error plateaus at 0.38--0.48 and the
+Spearman correlation at 0.76--0.91; more permutations do not help, because a fixed share of marginal
+contributions is always set to zero. On CIFAR10 the bias also costs detection quality (F1 0.45
+versus 0.68). With $\tau=1\%$ the plateau is lower (0.13--0.17) but still visible in
+Fig.~\ref{fig:n12}. Plain permutation MC has the lowest error at every budget.
+
+\textbf{Stratified sampling has a start-up cost.} The first estimate needs one sample per (point,
+size) stratum, 288 evaluations. After that it converges at a similar rate to permutation MC but
+stays slightly behind it.
+
+\textbf{Chunk-Owen is the cheapest way to a good ranking.} With 176--252 evaluations the Owen
+estimator reaches Spearman 0.90--0.94 and noisy-label F1 about equal to or above that of the exact values
+(Table~\ref{tab:n12}). Its relative error, 0.25--0.32, does not vanish, because the Owen value is a
+different value; it is a biased but low-variance estimator of the Shapley ranking.
+Chunk-local valuation, which ignores the other chunks, is very cheap (24--128 evaluations) but
+poor: even with $c=6$ the relative error is 0.69--0.77 and F1 stays well below exact.
+
+\textbf{Exact values are not always useful values.} On Electricity even the exact values detect
+noisy labels poorly (F1 0.20, against 0.08--0.17 for a random ranking): a logistic regression trained
+on 12 Electricity points reaches only 0.60 validation accuracy, so a flipped label changes the
+utility little. On 2dplanes and CIFAR10 the exact values find the flipped labels in about two
+thirds of the cases. The quality of a valuation is bounded by how informative the utility is, not
+only by how well it is approximated.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_n12_values.pdf}
+\caption{Value trajectories for one Electricity problem ($n=12$, one flipped label): estimates of
+the 12 values (solid) against the number of retrainings, and the exact values (dotted). Left: TMC
+($\tau=1\%$), one estimate per permutation; right: stratified, one estimate per round of 288
+evaluations.}
+\label{fig:traj}
+\end{figure*}
+
+Fig.~\ref{fig:traj} shows how individual values converge in one problem. After about 1{,}000
+retrainings the order of the values is settled and later permutations only move them by small
+amounts. The flipped point (orange) is not the lowest-valued one in this problem; its exact value is
+close to zero, while two clean points have clearly negative values. This is the Electricity
+behaviour discussed above.
+
+\subsection{Noisy-label detection with real retraining ($n=500$, $2{,}000$)}
+
+\begin{table*}[t]
+\centering
+\caption{Noisy-label detection F1 (= precision = recall) at $n=500$ and $n=2{,}000$ under an equal
+budget of $200n$ retrainings. For each dataset: F1 at 5\,/\,10\,/\,20\% noise (mean of 3 seeds), and
+mean over all 9 runs $\pm$ 95\% CI. Bold: best mean per dataset and size.}
+\label{tab:f1}
+\begin{tabular}{llcccccc}
+\toprule
+ & & \multicolumn{2}{c}{Electricity} & \multicolumn{2}{c}{2dplanes} & \multicolumn{2}{c}{CIFAR10} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}
+$n$ & Method & 5\,/\,10\,/\,20\% & mean & 5\,/\,10\,/\,20\% & mean & 5\,/\,10\,/\,20\% & mean \\
+\midrule
+\inputrows{tables/large_f1.tex}
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Table~\ref{tab:f1} reports detection quality after the full budget. Every method is far above a
+random ranking (F1 0.05--0.20). Detection is easier at higher noise, as more corrupted points exist
+and their joint effect on the utility is larger. The dataset matters more than the method: CIFAR10
+embeddings give F1 0.58--0.73, 2dplanes 0.42--0.56 and Electricity only 0.29--0.39, in the same order
+as the test accuracy of logistic regression trained on the full (noisy) training set (0.93, 0.83,
+0.74 at $n=2{,}000$).
+
+\textbf{TMC wins at large $n$.} At $n=2{,}000$ TMC with $\tau=1\%$ is the best method on all three
+datasets (F1 0.39, 0.56, 0.69), ahead of plain permutation MC by 0.06 on each. At $n=500$ it is
+clearly best on 2dplanes (0.56 versus 0.46), on par on CIFAR10 and slightly behind on Electricity
+(0.32 versus 0.34, well within the confidence intervals). Stratified sampling and chunk-Owen
+are close to each other and behind permutation sampling at $n=2{,}000$.
+
+\begin{table}[t]
+\centering
+\caption{Where TMC ($\tau=1\%$) truncates (noise 10\%, seed 0): $U(N)$, mean fraction of the
+permutation processed before truncation, and the number of permutations that fit into the budget
+of $200n$ retrainings (plain permutation MC: 200).}
+\label{tab:trunc}
+\begin{tabular}{lrccr}
+\toprule
+Dataset & $n$ & $U(N)$ & processed & permutations \\
+\midrule
+\inputrows{tables/truncation.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Why truncation flips from harmful to helpful.} Table~\ref{tab:trunc} shows where
+permutations are truncated. At $n=2{,}000$ a random prefix of only 10--11\% of the points (30\% on
+CIFAR10) already reaches the full-data accuracy within 1\%, so TMC processes 660--1{,}930
+permutations within the budget in which permutation MC processes 200. Every point thus collects 3--10
+times more marginal contributions, and the variance reduction outweighs the bias of setting the
+(tiny) late contributions to zero. At $n=12$ the situation is the opposite: there is no long flat
+tail, truncation removes contributions that are not negligible, and the saved retrainings are few.
+The effect also depends on the dataset: on CIFAR10 at $n=500$ a prefix needs 64\% of the points, the
+saving is small, and so is TMC's advantage (F1 0.73 versus 0.72).
+
+\subsection{Computational cost and scaling}\label{sec:cost}
+
+\begin{table*}[t]
+\centering
+\caption{Cost and stability at $n=500$ and $n=2{,}000$: retrainings used, wall-clock minutes per run,
+milliseconds per retraining, mean pairwise Spearman correlation of the values between the 3 seeds
+($\rho_{\text{seed}}$, mean over noise levels), and memory added by the valuation (MB, mean over
+datasets).}
+\label{tab:cost}
+\begin{tabular}{llr ccc ccc ccc r}
+\toprule
+ & & & \multicolumn{3}{c}{Electricity} & \multicolumn{3}{c}{2dplanes} & \multicolumn{3}{c}{CIFAR10} & \\
+\cmidrule(lr){4-6}\cmidrule(lr){7-9}\cmidrule(lr){10-12}
+$n$ & Method & Evals & min & ms/eval & $\rho_{\text{seed}}$ & min & ms/eval & $\rho_{\text{seed}}$ & min & ms/eval & $\rho_{\text{seed}}$ & MB \\
+\midrule
+\inputrows{tables/large_cost.tex}
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Table~\ref{tab:cost} reports the cost of the large runs. The number of retrainings is fixed by the
+budget, so differences in time come from the cost per retraining, which grows with the size of the
+subsets trained on. This is why TMC is also the \emph{fastest} method in wall-clock time at
+$n=2{,}000$ (9.7 versus 13.2 minutes on Electricity): truncation skips exactly the largest, most
+expensive prefixes. TMC with 200-permutation-equivalent budget on 2{,}000 points takes 7--26 minutes
+per dataset, noise rate and seed, consistent with the 10--25 minutes quoted in the assignment for a
+2020 PC.
+
+\textbf{Scaling with $n$.} The exact computation needs $2^n$ retrainings: 4{,}096 at $n=12$, already
+$\approx10^{150}$ at $n=500$. The sampling estimators scale with the budget, which is linear in $n$
+when the number of permutations is fixed ($200n$), times a cost per retraining that grows mildly
+with $n$ (Electricity: 1.3\,ms at 500 points, 2.0\,ms at 2{,}000 for permutation MC). Going from
+500 to 2{,}000 points multiplies the run time by 4.5--6.
+
+\textbf{Memory is not a bottleneck.} All methods add only 2--5\,MB to the process (the stored values,
+strata accumulators and the logistic regression of the moment); the peak resident memory of a run,
+including data and libraries, is about 195--220\,MB. The exact computation at $n=12$ keeps a table of
+4{,}096 utilities (32\,kB) and peaks below 1\,MB of Python allocations. The cost of data valuation
+with a cheap utility model is time, not memory.
+
+\subsection{Stability across seeds}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_large_stability.pdf}
+\caption{Stability: mean pairwise Spearman correlation between the values of 3 seeds, against
+wall-clock seconds (single core, mean over noise rates). Top: $n=500$; bottom: $n=2{,}000$.}
+\label{fig:stab}
+\end{figure*}
+
+Fig.~\ref{fig:stab} and Table~\ref{tab:cost} show how reproducible the values are. At $n=500$,
+after $10^5$ retrainings, the rankings of different seeds agree with Spearman 0.70--0.90 for
+permutation sampling, less for stratified (0.61--0.80) and chunk-Owen (0.56--0.76). At $n=2{,}000$ and
+$4\cdot10^5$ retrainings, agreement drops to 0.48--0.61 for permutation MC and to 0.37--0.47 for
+stratified and chunk-Owen; only TMC stays reasonably stable on Electricity and 2dplanes (0.86,
+0.73). All curves are still rising at the end of the budget: none of the methods has converged on
+2{,}000 points with the computation the assignment suggests. Detection is less sensitive to this
+than the full ranking, because it needs only the bottom 5--20\% to be right.
+
+\subsection{Point removal}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_large_removal.pdf}
+\caption{Point removal at $n=2{,}000$ (mean over noise rates and seeds): test accuracy after
+removing a fraction of the training points, highest values first (top) or lowest values first
+(bottom). Dashed: random removal order.}
+\label{fig:removal}
+\end{figure*}
+
+Fig.~\ref{fig:removal} shows point removal at $n=2{,}000$. Removing the highest-valued points first
+makes accuracy fall much faster than random removal for every method, confirming that the values
+identify the points the model depends on. TMC gives the steepest fall on Electricity and 2dplanes
+(Electricity: 0.74 to 0.53 after removing 30\%; random removal keeps 0.74), and chunk-Owen the
+mildest. Removing the lowest-valued points first raises accuracy slightly over the first 5--10\%
+(the flipped labels are removed), after which useful points start to go. On CIFAR10 at $n=500$ the
+gain is clearest: 0.885 to 0.918 after removing 30\%, while random removal drops to 0.861. One
+exception stands out: on 2dplanes, low-first removal with TMC lowers accuracy below random removal.
+A likely reason is that truncation sets the contribution of points that appear after the cut to
+exactly zero, which pulls many values towards zero; the bottom of TMC's ranking then mixes useful
+points with small values and the corrupted ones.
+
+\subsection{Quality versus cost}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_large_quality_cost.pdf}
+\caption{Quality versus cost: noisy-label F1 against wall-clock seconds (single core, mean over
+noise rates and seeds). Top: $n=500$; bottom: $n=2{,}000$. Dashed: random ranking.}
+\label{fig:qc}
+\end{figure*}
+
+Fig.~\ref{fig:qc} combines quality and cost. At $n=2{,}000$ the TMC curve lies above all others at
+every time budget: it reaches the final F1 of permutation MC in 7--11\% of its time on Electricity
+and 2dplanes, and in 38\% on CIFAR10. Most of the gain in F1 comes early: TMC reaches 90\% of its
+final F1 within the first 8--38\% of the budget, the other methods within 13--58\%. On CIFAR10 the
+curves keep rising until the end, so more computation would still pay off there.
+
+% =====================================================================
+\section{Discussion}
+% =====================================================================
+\textbf{When is a cheap estimate good enough?} If the goal is to \emph{detect} bad points or to
+\emph{rank} points, a small fraction of the full computation is enough. At $n=12$ a few hundred
+retrainings (about 5--10\% of the exact cost) reach Spearman $\ge 0.9$ and the detection quality of
+the exact values, and our chunk-based Owen estimator gets there with the fewest retrainings. At
+$n=500$ and $2{,}000$, 90\% of the final F1 is reached within the first third of the budget in most
+settings, and TMC reaches the final F1 of plain permutation sampling with a fraction of its
+computation.
+
+\textbf{When does the expensive computation pay off?} When the values \emph{themselves} matter,
+e.g. to share a reward fairly among data providers or to report the value of individual points,
+the approximation error matters, and it decreases only slowly, as $1/\sqrt{\text{budget}}$. At
+$n=12$ this means that the exact computation is as cheap as any accurate approximation and should be
+used; beyond $n\approx 20$ it is infeasible. On 2{,}000 points even $4\cdot10^5$ retrainings leave
+the ranking unstable across seeds (Spearman 0.37--0.86), so any decision about individual points
+taken from one run should be checked with a second seed, or the budget increased.
+
+\textbf{Bias is not always the enemy.} Two biased estimators did well: chunk-Owen at small budgets
+and TMC at large $n$. Both trade a systematic error for a large variance reduction. Whether this
+pays off depends on $n$ and on the dataset: for TMC, on how early the learning curve flattens
+(Table~\ref{tab:trunc}); a tolerance that is good at $n=2{,}000$ is harmful at $n=12$. Practitioners
+should therefore choose $\tau$ with the learning curve of their model in mind, not as a constant.
+
+\textbf{The utility bounds the quality.} On Electricity, logistic regression is a weak model and a
+single label flip changes validation accuracy little, so all methods, including the exact one,
+detect noise poorly. A better approximation cannot fix an uninformative utility. In practice the
+choice of utility model and validation set matters at least as much as the choice of estimator.
+
+\textbf{Limitations.} (i) Our ground truth exists only at $n=12$; the behaviour of the estimators
+between 12 and 500 points is inferred, not measured. (ii) The Owen value is a different value from
+the Shapley value; at large $n$ we can only judge it through detection and removal, not through its
+distance to $\phi$. (iii) The chunk size ($c=4$) and the number of size bins (10) were fixed a
+priori, not tuned. (iv) Wall-clock times were measured with six runs in parallel on a CPU with cores
+of different speeds, so the number of retrainings is the more reliable cost measure; the times
+should be read as relative. (v) One fixed split and one training set per size; variation across
+training sets was studied only at $n=12$ (10 draws). (vi) Logistic regression only, as the
+assignment requires.
+
+% =====================================================================
+\section{Conclusions}
+% =====================================================================
+We compared exact Data Shapley with permutation, stratified and chunk-based estimators, first
+against exact ground truth on 60 problems of 12 points and then with real retraining on 216 runs of
+500 and 2{,}000 points. Rankings and noisy-label detection converge an order of magnitude faster
+than the values themselves; for 12 points the exact computation is as cheap as an accurate
+approximation, while a chunk-based Owen estimator gives a good ranking with about 4\% of its cost.
+Truncation in TMC-Shapley is harmful for tiny training sets but makes TMC the best method per
+retraining and per second on hundreds or thousands of points, because the learning curve flattens
+early and truncation skips the most expensive retrainings. Even then, the full ranking of 2{,}000
+points remains unstable after the computation that is usually recommended, so values for individual
+points should be reported with their stability across seeds.
+
+% =====================================================================
+\section{Use of AI tools}
+% =====================================================================
+We used the AI coding assistant Claude Code (Anthropic, model Claude Opus~5.5) during this project,
+through the Claude desktop application. It was used as follows.
+
+\textbf{Understanding the assignment.} The assignment text was given to the assistant, which
+explained the requirements of combination DV3 and proposed a work plan (exact Shapley at $n=12$ as
+ground truth, convergence analysis, then large runs).
+
+\textbf{Environment and data.} The assistant installed the two Python environments, found and fixed
+two incompatibilities (OpenDataVal with recent versions of \texttt{transformers}; OpenDataVal's label
+handling for the CIFAR10 embeddings) and wrote \texttt{export\_datasets.py}.
+
+\textbf{Code.} The assistant wrote all Python modules of the repository: the data and utility code,
+the exact Shapley implementation, the estimators, the tests, the experiment drivers, the analysis
+and the plotting scripts. Several design choices were proposed by the assistant and are documented
+in this report: binary CIFAR10 (vehicle/animal), PCA to 64 dimensions, the constant-prediction rule
+for one-class subsets, the replay design at $n=12$, the Owen-value form of the chunk-based estimator,
+10 size bins for stratified sampling and the equal budget of $200n$ retrainings.
+
+\textbf{Verification.} Correctness was checked in three ways, all included in the repository:
+(1) tests on games with known answers (additive games, efficiency, convergence of every Monte Carlo
+estimator to the exact value, Owen value equal to Shapley for trivial partitions); (2) agreement of
+our exact Shapley with pyDVL's to $4\cdot10^{-16}$; (3) visual inspection of every figure and
+cross-checking of the numbers quoted in the text against the result files.
+
+\textbf{Experiments and analysis.} The assistant ran all experiments, collected the results and
+produced the figures and tables (every table of this report is generated by
+\texttt{make\_tables.py} from the result files).
+
+\textbf{Writing.} The assistant wrote a first draft of this report in LaTeX from the results.
+% TODO (ομάδα): περιγράψτε εδώ με δικά σας λόγια τι ελέγξατε/αλλάξατε εσείς στον κώδικα και στο
+% κείμενο, ποιες αποφάσεις πήρατε και ποιο μέρος της δουλειάς έκανε κάθε μέλος.
+The team reviewed the code, the results and the text, and is responsible for the final content.
+
+\section*{Code availability}
+Code, scripts and instructions to reproduce every result: \repourl. The repository will not be
+modified after the submission of this report.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

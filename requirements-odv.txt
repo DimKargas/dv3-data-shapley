@@ -1,0 +1,4 @@
+# separate environment (.venv-odv, Python 3.11): only export_datasets.py
+opendataval==1.3.0
+transformers==4.36.2
+scikit-learn<1.4

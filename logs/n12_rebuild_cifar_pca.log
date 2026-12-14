@@ -1,0 +1,104 @@
+skip electricity_r0.1_d0.npz
+skip electricity_r0.1_d1.npz
+skip electricity_r0.1_d2.npz
+skip electricity_r0.1_d3.npz
+skip electricity_r0.1_d4.npz
+skip electricity_r0.1_d5.npz
+skip electricity_r0.1_d6.npz
+skip electricity_r0.1_d7.npz
+skip electricity_r0.1_d8.npz
+skip electricity_r0.1_d9.npz
+skip electricity_r0.2_d0.npz
+skip electricity_r0.2_d1.npz
+skip electricity_r0.2_d2.npz
+skip electricity_r0.2_d3.npz
+skip electricity_r0.2_d4.npz
+skip electricity_r0.2_d5.npz
+skip electricity_r0.2_d6.npz
+skip electricity_r0.2_d7.npz
+skip electricity_r0.2_d8.npz
+skip electricity_r0.2_d9.npz
+skip 2dplanes_r0.1_d0.npz
+skip 2dplanes_r0.1_d1.npz
+skip 2dplanes_r0.1_d2.npz
+skip 2dplanes_r0.1_d3.npz
+skip 2dplanes_r0.1_d4.npz
+skip 2dplanes_r0.1_d5.npz
+skip 2dplanes_r0.1_d6.npz
+skip 2dplanes_r0.1_d7.npz
+skip 2dplanes_r0.1_d8.npz
+skip 2dplanes_r0.1_d9.npz
+skip 2dplanes_r0.2_d0.npz
+skip 2dplanes_r0.2_d1.npz
+skip 2dplanes_r0.2_d2.npz
+skip 2dplanes_r0.2_d3.npz
+skip 2dplanes_r0.2_d4.npz
+skip 2dplanes_r0.2_d5.npz
+skip 2dplanes_r0.2_d6.npz
+skip 2dplanes_r0.2_d7.npz
+skip 2dplanes_r0.2_d8.npz
+skip 2dplanes_r0.2_d9.npz
+cifar10-embeddings_r0.1_d0.npz: 32.1s U(N)=0.592
+cifar10-embeddings_r0.1_d1.npz: 33.3s U(N)=0.626
+cifar10-embeddings_r0.1_d2.npz: 33.1s U(N)=0.702
+cifar10-embeddings_r0.1_d3.npz: 32.2s U(N)=0.792
+cifar10-embeddings_r0.1_d4.npz: 31.6s U(N)=0.734
+cifar10-embeddings_r0.1_d5.npz: 31.4s U(N)=0.816
+cifar10-embeddings_r0.1_d6.npz: 31.8s U(N)=0.810
+cifar10-embeddings_r0.1_d7.npz: 32.4s U(N)=0.722
+cifar10-embeddings_r0.1_d8.npz: 31.2s U(N)=0.768
+cifar10-embeddings_r0.1_d9.npz: 30.7s U(N)=0.704
+cifar10-embeddings_r0.2_d0.npz: 33.5s U(N)=0.744
+cifar10-embeddings_r0.2_d1.npz: 33.5s U(N)=0.570
+cifar10-embeddings_r0.2_d2.npz: 31.2s U(N)=0.644
+cifar10-embeddings_r0.2_d3.npz: 30.2s U(N)=0.526
+cifar10-embeddings_r0.2_d4.npz: 33.1s U(N)=0.582
+cifar10-embeddings_r0.2_d5.npz: 31.4s U(N)=0.810
+cifar10-embeddings_r0.2_d6.npz: 33.3s U(N)=0.670
+cifar10-embeddings_r0.2_d7.npz: 32.9s U(N)=0.686
+cifar10-embeddings_r0.2_d8.npz: 33.3s U(N)=0.812
+cifar10-embeddings_r0.2_d9.npz: 32.5s U(N)=0.698
+60 exact tables, 10 replicates each
+wrote 28860 rows -> ./results/n12/convergence.csv
+           dataset      method  evals_spearman>=0.9  evals_relL2<=0.1  f1@384  f1@4096
+          2dplanes     perm_mc                384.0            3072.0   0.685    0.685
+          2dplanes  stratified                768.0            4096.0   0.702    0.688
+          2dplanes tmc_tol0.01                384.0               NaN   0.675    0.680
+          2dplanes tmc_tol0.05               3072.0               NaN   0.628    0.660
+cifar10-embeddings     perm_mc                384.0            4096.0   0.675    0.682
+cifar10-embeddings  stratified                768.0            6144.0   0.635    0.675
+cifar10-embeddings tmc_tol0.01                384.0               NaN   0.648    0.655
+cifar10-embeddings tmc_tol0.05                  NaN               NaN   0.365    0.450
+       electricity     perm_mc                384.0            3072.0   0.212    0.210
+       electricity  stratified                768.0            6144.0   0.220    0.212
+       electricity tmc_tol0.01                384.0               NaN   0.202    0.192
+       electricity tmc_tol0.05                  NaN               NaN   0.155    0.155
+
+           dataset         method  n_evals  rel_l2  spearman    f1
+          2dplanes chunk_local_c2     24.0   1.235     0.258 0.150
+          2dplanes chunk_local_c3     32.0   1.036     0.469 0.355
+          2dplanes chunk_local_c4     48.0   0.915     0.546 0.438
+          2dplanes chunk_local_c6    128.0   0.690     0.716 0.542
+          2dplanes  chunk_owen_c2    448.0   0.235     0.934 0.688
+          2dplanes  chunk_owen_c3    208.0   0.282     0.908 0.665
+          2dplanes  chunk_owen_c4    176.0   0.295     0.899 0.695
+          2dplanes  chunk_owen_c6    252.0   0.283     0.908 0.665
+          2dplanes          exact   4096.0   0.000     1.000 0.675
+cifar10-embeddings chunk_local_c2     24.0   1.789     0.742 0.228
+cifar10-embeddings chunk_local_c3     32.0   1.418     0.767 0.305
+cifar10-embeddings chunk_local_c4     48.0   1.137     0.802 0.428
+cifar10-embeddings chunk_local_c6    128.0   0.768     0.865 0.542
+cifar10-embeddings  chunk_owen_c2    448.0   0.250     0.935 0.715
+cifar10-embeddings  chunk_owen_c3    208.0   0.284     0.927 0.698
+cifar10-embeddings  chunk_owen_c4    176.0   0.293     0.927 0.730
+cifar10-embeddings  chunk_owen_c6    252.0   0.264     0.941 0.705
+cifar10-embeddings          exact   4096.0   0.000     1.000 0.675
+       electricity chunk_local_c2     24.0   1.496     0.576 0.140
+       electricity chunk_local_c3     32.0   1.216     0.661 0.195
+       electricity chunk_local_c4     48.0   0.978     0.713 0.168
+       electricity chunk_local_c6    128.0   0.733     0.808 0.192
+       electricity  chunk_owen_c2    448.0   0.247     0.942 0.248
+       electricity  chunk_owen_c3    208.0   0.298     0.928 0.215
+       electricity  chunk_owen_c4    176.0   0.321     0.915 0.225
+       electricity  chunk_owen_c6    252.0   0.310     0.922 0.220
+       electricity          exact   4096.0   0.000     1.000 0.200

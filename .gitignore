@@ -1,0 +1,13 @@
+.venv/
+.venv-odv/
+data/
+__pycache__/
+*.pyc
+.DS_Store
+
+# LaTeX intermediates
+report/*.aux
+report/*.log
+report/*.bbl
+report/*.blg
+report/*.out

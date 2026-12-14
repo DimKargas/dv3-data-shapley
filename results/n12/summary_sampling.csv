@@ -1,0 +1,13 @@
+dataset,method,evals_spearman>=0.9,evals_relL2<=0.1,f1@384,f1@4096
+2dplanes,perm_mc,384.0,3072.0,0.685,0.685
+2dplanes,stratified,768.0,4096.0,0.7025,0.6875
+2dplanes,tmc_tol0.01,384.0,,0.675,0.68
+2dplanes,tmc_tol0.05,3072.0,,0.6275,0.66
+cifar10-embeddings,perm_mc,384.0,4096.0,0.675,0.6825
+cifar10-embeddings,stratified,768.0,6144.0,0.635,0.675
+cifar10-embeddings,tmc_tol0.01,384.0,,0.6475,0.655
+cifar10-embeddings,tmc_tol0.05,,,0.365,0.45
+electricity,perm_mc,384.0,3072.0,0.2125,0.21
+electricity,stratified,768.0,6144.0,0.22,0.2125
+electricity,tmc_tol0.01,384.0,,0.2025,0.1925
+electricity,tmc_tol0.05,,,0.155,0.155
